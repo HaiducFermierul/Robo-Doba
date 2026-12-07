@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R0b0 D0ba – urechea digitală</title>
+<style>
+  :root { --bg:#15110e; --card:#231b16; --text:#f4ede6; --muted:#b9aa9b; --red:#d8342c; --gold:#e8b44a; --green:#4caf6a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Segoe UI", Arial, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 880px; margin: 0 auto; padding: 28px 20px 40px; }
+  h1 { margin:0 0 4px; font-size: 30px; letter-spacing: .5px; }
+  h1 span { color: var(--red); }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .row { display:flex; gap:14px; flex-wrap:wrap; margin-bottom:16px; }
+  button { font: inherit; font-size: 18px; padding: 14px 20px; border-radius: 12px; border: 0; cursor: pointer;
+           background: var(--gold); color:#1d140c; font-weight: 700; }
+  button.sec { background:#3a2e26; color:var(--text); font-weight:600; }
+  button:disabled { opacity:.45; cursor: default; }
+  .card { background: var(--card); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
+  .status { display:flex; gap:22px; flex-wrap:wrap; font-size: 17px; }
+  .dot { display:inline-block; width:12px; height:12px; border-radius:50%; background:#6b5d52; margin-right:8px; vertical-align: middle; }
+  .ok .dot { background: var(--green); }
+  .stage { display:grid; grid-template-columns: 220px 1fr; gap: 18px; align-items:center; }
+  .drum { width: 200px; height: 200px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #5a4636, #2c211a);
+          border: 6px solid #6e5541; display:flex; align-items:center; justify-content:center; flex-direction: column;
+          transition: transform .08s, background .08s, border-color .08s; }
+  .drum.hit { transform: scale(1.08); border-color: var(--red); background: radial-gradient(circle at 40% 35%, #ff6a52, #a5221b); }
+  .drum b { font-size: 56px; line-height: 1; }
+  .drum small { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  canvas { width: 100%; height: 150px; background:#0f0c0a; border-radius: 12px; display:block; }
+  .legend { color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .legend i { display:inline-block; width:22px; height:4px; vertical-align: middle; margin: 0 6px 0 12px; }
+  label { font-size: 17px; }
+  input[type=range] { width: 260px; vertical-align: middle; }
+  .bpm { font-size: 22px; margin-top: 10px; }
+  .msg { color: var(--gold); min-height: 22px; font-size: 16px; }
+  .help { color: var(--muted); font-size: 15px; line-height: 1.5; }
+  .help b { color: var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <h1>R0b0 D0ba – <span>urechea digitală</span></h1>
+  <p class="sub">Laptopul ascultă toba și îi trimite ursului fiecare lovitură, pe cablul USB.</p>
+
+  <div class="row">
+    <button id="btnPort">1. Conectează ursul (USB)</button>
+    <button id="btnMic">2. Pornește microfonul</button>
+    <button id="btnTest" class="sec">Bătaie de test (Spațiu)</button>
+  </div>
+
+  <div class="card status">
+    <div id="stPort"><span class="dot"></span>Ursul: neconectat</div>
+    <div id="stMic"><span class="dot"></span>Microfon: oprit</div>
+    <div>Bătăi trimise: <b id="cnt">0</b></div>
+  </div>
+  <div class="msg" id="msg"></div>
+
+  <div class="card stage">
+    <div class="drum" id="drum"><b id="bigCnt">0</b><small>lovituri</small></div>
+    <div>
+      <canvas id="cv" width="800" height="150"></canvas>
+      <div class="legend"><i style="background:#e8b44a"></i>ce aude laptopul<i style="background:#d8342c"></i>pragul pentru o lovitură</div>
+      <div class="bpm">Tempo: <b id="bpm">–</b></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Sensibilitate: <input type="range" id="sens" min="1" max="10" value="5"> <b id="sensVal">5</b></label>
+    <p class="help">Bara galbenă trebuie să treacă de linia roșie <b>doar la loviturile de tobă</b>, nu și când vorbiți.
+      Prea multe bătăi false: scădeți sensibilitatea. Nu prinde loviturile: creșteți-o sau apropiați toba de laptop.</p>
+  </div>
+
+  <div class="card help">
+    <b>Pași:</b> 1) În Arduino IDE închideți Serial Monitor și Serial Plotter (altfel portul e ocupat).
+    2) Apăsați „Conectează ursul” și alegeți portul plăcii (de obicei „USB-SERIAL CH340”). Ursul repornește o dată – e normal.
+    3) Apăsați „Pornește microfonul” și permiteți accesul. 4) Bateți toba. Pagina rămâne deschisă în față, nu o minimizați.
+    <br><b>Plan B:</b> tasta <b>Spațiu</b> trimite o bătaie, ca butonul □ de pe manetă.
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let port = null, writer = null, audioCtx = null, proc = null, stream = null;
+  const S = { nf: 0.003, avg: 0, lastBeat: 0, count: 0, times: [], level: 0, thr: 0.05, sens: 5 };
+  const hist = [];   // pentru grafic: [nivel, prag, lovitură]
+
+  function msg(t) { $('msg').textContent = t || ''; }
+  function setState(el, ok, text) {
+    $(el).className = ok ? 'ok' : '';
+    $(el).innerHTML = '<span class="dot"></span>' + text;
+  }
+
+  // ---------------- legătura cu ursul (Web Serial) ----------------
+  async function connectPort() {
+    msg('');
+    if (!('serial' in navigator)) {
+      msg('Browserul acesta nu poate vorbi cu placa. Deschideți pagina în Google Chrome sau Microsoft Edge.');
+      return;
+    }
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      writer = port.writable.getWriter();
+      setState('stPort', true, 'Ursul: conectat');
+      $('btnPort').textContent = 'Ursul e conectat';
+      $('btnPort').disabled = true;
+      readLoop();
+    } catch (e) {
+      port = null; writer = null;
+      if (e && e.name === 'NotFoundError') msg('Nu ați ales niciun port.');
+      else msg('Nu mă pot conecta: închideți Serial Monitor / Serial Plotter din Arduino IDE și încercați din nou.');
+    }
+  }
+
+  async function readLoop() {   // citim (și ignorăm) ce scrie placa, ca să nu se umple nimic
+    try {
+      const reader = port.readable.getReader();
+      while (true) {
+        const { done } = await reader.read();
+        if (done) break;
+      }
+    } catch (e) {
+      setState('stPort', false, 'Ursul: deconectat');
+      $('btnPort').disabled = false;
+      $('btnPort').textContent = '1. Conectează ursul (USB)';
+      writer = null;
+      msg('Cablul USB s-a deconectat. Apăsați din nou „Conectează ursul”.');
+    }
+  }
+
+  async function sendBeat() {
+    if (!writer) return;
+    try { await writer.write(new Uint8Array([66])); }   // 'B'
+    catch (e) { msg('Nu pot trimite la urs. Verificați cablul USB.'); }
+  }
+
+  // ---------------- microfonul laptopului ----------------
+  async function startMic() {
+    msg('');
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      });
+    } catch (e) {
+      msg('Nu am acces la microfon. Permiteți accesul din bara de adrese și încercați din nou.');
+      return;
+    }
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = audioCtx.createMediaStreamSource(stream);
+    proc = audioCtx.createScriptProcessor(512, 1, 1);   // ~11 ms pe bucată
+    proc.onaudioprocess = ev => {
+      const x = ev.inputBuffer.getChannelData(0);
+      let p = 0;
+      for (let i = 0; i < x.length; i++) { const a = x[i] < 0 ? -x[i] : x[i]; if (a > p) p = a; }
+      analyze(p);
+      ev.outputBuffer.getChannelData(0).fill(0);
+    };
+    src.connect(proc);
+    proc.connect(audioCtx.destination);   // ieșirea e liniște; doar ca să ruleze
+    setState('stMic', true, 'Microfon: ascultă');
+    $('btnMic').textContent = 'Microfonul ascultă';
+    $('btnMic').disabled = true;
+  }
+
+  // ---------------- detectarea loviturilor ----------------
+  function analyze(p) {
+    const now = performance.now();
+    const before = S.avg;
+    S.avg += (p - S.avg) * 0.08;                       // medie scurtă (~130 ms)
+    if (p < S.nf) S.nf += (p - S.nf) * 0.05;           // zgomotul de fond coboară repede
+    else          S.nf += (p - S.nf) * 0.0015;         // și urcă încet
+    const s = S.sens;
+    const k = 2.2 + (10 - s) * 0.7;                    // sens 10 -> 2,2 x zgomot; sens 1 -> 8,5 x
+    const minAbs = 0.015 + (10 - s) * 0.012;           // prag minim absolut
+    const thr = Math.max(S.nf * k, minAbs);
+    S.level = p; S.thr = thr;
+    let hit = false;
+    if (p > thr && p > before * 1.8 && now - S.lastBeat > 150) {
+      hit = true;
+      beat(now);
+    }
+    hist.push([p, thr, hit]);
+    if (hist.length > 400) hist.shift();
+  }
+
+  function beat(now) {
+    S.lastBeat = now || performance.now();
+    S.count++;
+    S.times.push(S.lastBeat);
+    if (S.times.length > 6) S.times.shift();
+    $('cnt').textContent = S.count;
+    $('bigCnt').textContent = S.count;
+    const d = $('drum');
+    d.classList.add('hit');
+    setTimeout(() => d.classList.remove('hit'), 110);
+    if (S.times.length >= 3) {
+      const iv = [];
+      for (let i = 1; i < S.times.length; i++) iv.push(S.times[i] - S.times[i - 1]);
+      iv.sort((a, b) => a - b);
+      const med = iv[Math.floor(iv.length / 2)];
+      $('bpm').textContent = (med > 250 && med < 1500) ? Math.round(60000 / med) + ' bătăi pe minut' : '–';
+    }
+    sendBeat();
+  }
+
+  // ---------------- grafic ----------------
+  const cv = $('cv'), cx = cv.getContext('2d');
+  function draw() {
+    const W = cv.width, H = cv.height;
+    cx.clearRect(0, 0, W, H);
+    const n = hist.length, step = W / 400;
+    const y = v => H - Math.min(1, Math.sqrt(v)) * (H - 6) - 3;   // scară radical: se văd și sunetele mici
+    for (let i = 0; i < n; i++) {
+      const [lv, , hit] = hist[i];
+      cx.fillStyle = hit ? '#ff6a52' : '#e8b44a';
+      const yy = y(lv);
+      cx.fillRect(i * step, yy, Math.max(1, step - 0.5), H - yy);
+    }
+    cx.strokeStyle = '#d8342c'; cx.lineWidth = 2; cx.beginPath();
+    for (let i = 0; i < n; i++) { const yy = y(hist[i][1]); if (i === 0) cx.moveTo(0, yy); else cx.lineTo(i * step, yy); }
+    cx.stroke();
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+
+  // ---------------- butoane ----------------
+  $('btnPort').onclick = connectPort;
+  $('btnMic').onclick = startMic;
+  $('btnTest').onclick = () => beat();
+  $('sens').oninput = e => { S.sens = +e.target.value; $('sensVal').textContent = S.sens; };
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space' && !e.repeat) { e.preventDefault(); beat(); }
+  });
+  if (!('serial' in navigator)) msg('Deschideți pagina în Google Chrome sau Microsoft Edge (Firefox nu poate vorbi cu placa).');
+})();
+</script>
+</body>
+</html>
