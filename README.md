@@ -220,9 +220,9 @@ media/                     poze și demo
 ## Echipa
 
 <!-- De completat înainte de commit: numele membrilor echipei. -->
-- Nume Prenume – mecanică și costum
-- Nume Prenume – electronică și cod
-- Nume Prenume – sunet și prezentare
+- MARIN CONSTANTIN
+- POPA ANDREI
+- STEFANESCU ANDREI VLADUT
 
 ## Licență
 
